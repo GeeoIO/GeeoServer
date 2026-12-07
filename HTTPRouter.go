@@ -18,10 +18,14 @@ func withTokenAndDB(db *GeeoDB, wsh *WSRouter, fn func(http.ResponseWriter, *htt
 		}
 		token, err := parseJWTToken(t)
 		if err != nil || !token.Capabilities.HTTP {
+			errMsg := "Token does not have HTTP capability"
+			if err != nil {
+				errMsg = err.Error()
+			}
 			message := struct {
 				Error   string `json:"error"`
 				Message string `json:"message"`
-			}{"Can't parse token, or token invalid", err.Error()}
+			}{"Can't parse token, or token invalid", errMsg}
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(message)
 			log.Warn("HTTP route: can't parse token, or token without HTTP cap")
@@ -88,6 +92,20 @@ func addRemovePOI(w http.ResponseWriter, req *http.Request, token *JWTToken, db 
 
 	switch req.Method {
 	case http.MethodPost:
+		if cmd.ID == nil || *cmd.ID == "" || cmd.Pos == nil || !cmd.Pos.IsValid() {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"Invalid POI id or position"})
+			return
+		}
+		if _, exists := db.getPOI(*cmd.ID); exists {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"POI already exists"})
+			return
+		}
 		log.Info("POST /v1/POI: ", *cmd.ID, " created by ", cmd.Creator, " at ", cmd.Pos)
 		poi := db.addPOI(*cmd.ID, cmd.Pos, cmd.PublicData, cmd.Creator)
 
@@ -97,12 +115,22 @@ func addRemovePOI(w http.ResponseWriter, req *http.Request, token *JWTToken, db 
 		}()
 
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(*poi)
+		json.NewEncoder(w).Encode(JSONPOI{
+			ID:         poi.id,
+			Pos:        poi.GetPoint(),
+			PublicData: poi.publicData,
+			Creator:    poi.creator,
+		})
 	case http.MethodDelete:
+		if cmd.ID == nil || *cmd.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"Invalid POI id"})
+			return
+		}
 		log.Info("DELETE /v1/POI: ", *cmd.ID)
-		db.RLock()
-		poi, found := db.pois[*cmd.ID]
-		db.RUnlock()
+		poi, found := db.getPOI(*cmd.ID)
 		if !found {
 			w.WriteHeader(http.StatusNotFound)
 			json.NewEncoder(w).Encode(struct {
@@ -119,7 +147,12 @@ func addRemovePOI(w http.ResponseWriter, req *http.Request, token *JWTToken, db 
 		}()
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(*poi)
+		json.NewEncoder(w).Encode(JSONPOI{
+			ID:         poi.id,
+			Pos:        poi.GetPoint(),
+			PublicData: poi.publicData,
+			Creator:    poi.creator,
+		})
 	}
 }
 
@@ -127,6 +160,7 @@ func addRemoveAirBeacon(w http.ResponseWriter, req *http.Request, token *JWTToke
 	w.Header().Set("Content-type", "application/json")
 
 	if !token.Capabilities.AirBeacon {
+		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(struct {
 			Error string
 		}{"Your token doesn't allow Air Beacon creation/removal"})
@@ -158,15 +192,39 @@ func addRemoveAirBeacon(w http.ResponseWriter, req *http.Request, token *JWTToke
 
 	switch req.Method {
 	case http.MethodPost:
+		if cmd.ID == nil || *cmd.ID == "" || cmd.Pos == nil || !cmd.Pos.IsValid() {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"Invalid AirBeacon id or position"})
+			return
+		}
+		if _, exists := db.getAirBeacon(*cmd.ID); exists {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"AirBeacon already exists"})
+			return
+		}
 		log.Info("POST /v1/airbeacon: ", *cmd.ID, " created by ", cmd.Creator, " at ", cmd.Pos)
-		poi := db.addAirBeacon(*cmd.ID, cmd.Pos, cmd.PublicData, cmd.Creator)
+		ab := db.addAirBeacon(*cmd.ID, cmd.Pos, cmd.PublicData, cmd.Creator)
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(*poi)
+		json.NewEncoder(w).Encode(JSONAirBeacon{
+			ID:         ab.id,
+			Pos:        ab.GetRect(),
+			PublicData: ab.publicData,
+			Creator:    ab.creator,
+		})
 	case http.MethodDelete:
+		if cmd.ID == nil || *cmd.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(struct {
+				Error string
+			}{"Invalid AirBeacon id"})
+			return
+		}
 		log.Info("DELETE /v1/airbeacon: ", *cmd.ID)
-		db.RLock()
-		ab, found := db.ab[*cmd.ID]
-		db.RUnlock()
+		ab, found := db.getAirBeacon(*cmd.ID)
 		if !found {
 			w.WriteHeader(http.StatusNotFound)
 			json.NewEncoder(w).Encode(struct {
@@ -177,7 +235,12 @@ func addRemoveAirBeacon(w http.ResponseWriter, req *http.Request, token *JWTToke
 		}
 		db.removeAirBeacon(*ab.id)
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(*ab)
+		json.NewEncoder(w).Encode(JSONAirBeacon{
+			ID:         ab.id,
+			Pos:        ab.GetRect(),
+			PublicData: ab.publicData,
+			Creator:    ab.creator,
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"geeo.io/GeeoServer/quad"
@@ -74,23 +75,31 @@ func (p *boltDBPersister) readAirBeaconsInto(geeodb *GeeoDB) error {
 		counter := 0
 
 		parseChannel := make(chan []byte)
+		var wg sync.WaitGroup
+		wg.Add(1)
 		// start a goroutine just for adding to rtree
 		go func() {
+			defer wg.Done()
 			defer func() { log.Debug("Persister done inserting Air Beacons to RTree") }()
 			for v := range parseChannel {
 				obj := serializedAirBeacon{}
-				json.Unmarshal(v, &obj)
+				if err := json.Unmarshal(v, &obj); err != nil || obj.ID == nil || obj.Pos == nil {
+					continue
+				}
 				rect := quad.NewRect(obj.Pos[0], obj.Pos[1], obj.Pos[2], obj.Pos[3])
 				geeodb._loadAirBeacon(*obj.ID, &rect, obj.PublicData, obj.Creator)
 			}
 		}()
 
 		bucket.ForEach(func(id, v []byte) error {
-			parseChannel <- v // will wait until goroutine can accept more before continuing
+			cp := make([]byte, len(v))
+			copy(cp, v)
+			parseChannel <- cp // will wait until goroutine can accept more before continuing
 			counter++
 			return nil
 		})
 		close(parseChannel)
+		wg.Wait()
 		after := time.Now()
 
 		log.Infof("BoltDB: loaded %d AirBeacons in %fs", counter, after.Sub(before).Seconds())
@@ -107,29 +116,31 @@ func (p *boltDBPersister) readPOIsInto(geeodb *GeeoDB) error {
 		counter := 0
 
 		parseChannel := make(chan []byte)
+		var wg sync.WaitGroup
+		wg.Add(1)
 		// start a goroutine just for adding to rtree
 		go func() {
+			defer wg.Done()
 			defer func() { log.Debug("Persister done inserting POIs to RTree") }()
-			for {
-				select {
-				case v, more := <-parseChannel:
-					if !more {
-						return
-					}
-					obj := serializedPOI{}
-					json.Unmarshal(v, &obj)
-					point := quad.NewPoint(obj.Pos[0], obj.Pos[1])
-					geeodb._loadPOI(*obj.ID, &point, obj.PublicData, obj.Creator)
+			for v := range parseChannel {
+				obj := serializedPOI{}
+				if err := json.Unmarshal(v, &obj); err != nil || obj.ID == nil || obj.Pos == nil {
+					continue
 				}
+				point := quad.NewPoint(obj.Pos[0], obj.Pos[1])
+				geeodb._loadPOI(*obj.ID, &point, obj.PublicData, obj.Creator)
 			}
 		}()
 
 		bucket.ForEach(func(id, v []byte) error {
-			parseChannel <- v // will wait until goroutine can accept more before continuing
+			cp := make([]byte, len(v))
+			copy(cp, v)
+			parseChannel <- cp // will wait until goroutine can accept more before continuing
 			counter++
 			return nil
 		})
 		close(parseChannel)
+		wg.Wait()
 		after := time.Now()
 
 		log.Infof("BoltDB: loaded %d points of interest in %fs", counter, after.Sub(before).Seconds())

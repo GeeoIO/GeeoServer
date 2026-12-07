@@ -92,13 +92,16 @@ func (wsh *WSRouter) handleViewMove(view *View, pos *quad.Rect) {
 }
 
 func (wsh *WSRouter) handleAgentPublicData(agent *Agent, pub map[string]interface{}) {
+	wsh.db.Lock()
 	agent.publicData = pub
+	pos := agent.GetPoint()
+	wsh.db.Unlock()
 
 	message := &JSONAgent{}
 	message.ID = agent.ID
-	message.Pos = agent.GetPoint()
-	message.PublicData = agent.publicData
-	wsh.sendMessageToConsumersWithPoint(message, agent.GetPoint())
+	message.Pos = pos
+	message.PublicData = pub
+	wsh.sendMessageToConsumersWithPoint(message, pos)
 }
 
 func (wsh *WSRouter) handleAgentLeft(agent *Agent) {
@@ -109,7 +112,7 @@ func (wsh *WSRouter) handleAgentLeft(agent *Agent) {
 }
 
 func (wsh *WSRouter) handlePOICreate(id *string, pos *quad.Point, publicData map[string]interface{}, creator *string) {
-	_, exists := wsh.db.pois[*id]
+	_, exists := wsh.db.getPOI(*id)
 	if exists {
 		// TODO error instead: poi_id already exists
 		log.Warnf("Poi %s already exists", *id)
@@ -121,11 +124,11 @@ func (wsh *WSRouter) handlePOICreate(id *string, pos *quad.Point, publicData map
 }
 
 func (wsh *WSRouter) handlePOIRemove(id *string, user *string) {
-	poi, exists := wsh.db.pois[*id]
+	poi, exists := wsh.db.getPOI(*id)
 	if !exists {
 		return
 	}
-	if user != nil && *poi.creator != *user { // TODO replace with ACL
+	if user != nil && (poi.creator == nil || *poi.creator != *user) { // TODO replace with ACL
 		// TODO send error
 		return
 	}
@@ -135,7 +138,7 @@ func (wsh *WSRouter) handlePOIRemove(id *string, user *string) {
 	wsh.sendMessageToConsumersWithPoint(message, poi.GetPoint())
 }
 func (wsh *WSRouter) handleAirBeaconCreate(id *string, pos *quad.Rect, publicData map[string]interface{}, creator *string) {
-	_, exists := wsh.db.ab[*id]
+	_, exists := wsh.db.getAirBeacon(*id)
 	if exists {
 		// TODO error instead: ab_id already exists
 		log.Warnf("AirBeacon %s already exists", *id)
@@ -145,12 +148,12 @@ func (wsh *WSRouter) handleAirBeaconCreate(id *string, pos *quad.Rect, publicDat
 }
 
 func (wsh *WSRouter) handleAirBeaconRemove(id *string, user *string) {
-	ab, exists := wsh.db.ab[*id]
+	ab, exists := wsh.db.getAirBeacon(*id)
 	if !exists {
 		// TODO return error
 		return
 	}
-	if user != nil && *ab.creator != *user { // TODO replace with ACL
+	if user != nil && (ab.creator == nil || *ab.creator != *user) { // TODO replace with ACL
 		// TODO send error
 		return
 	}

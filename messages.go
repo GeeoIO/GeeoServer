@@ -40,16 +40,26 @@ func (j *JSONCommand) check() error {
 		}
 	}
 
-	if j.CreatePOI != nil && !j.CreatePOI.Pos.IsValid() {
-		return errors.New("Invalid POI position")
+	if j.CreatePOI != nil {
+		if j.CreatePOI.ID == nil || *j.CreatePOI.ID == "" {
+			return errors.New("Invalid POI ID")
+		}
+		if j.CreatePOI.Pos == nil || !j.CreatePOI.Pos.IsValid() {
+			return errors.New("Invalid POI position")
+		}
 	}
-	if j.RemovePOI != nil && j.RemovePOI.ID == nil {
+	if j.RemovePOI != nil && (j.RemovePOI.ID == nil || *j.RemovePOI.ID == "") {
 		return errors.New("Invalid POI ID")
 	}
-	if j.CreateAirBeacon != nil && !j.CreateAirBeacon.Pos.IsValid() {
-		return errors.New("Invalid AirBeacon position")
+	if j.CreateAirBeacon != nil {
+		if j.CreateAirBeacon.ID == nil || *j.CreateAirBeacon.ID == "" {
+			return errors.New("Invalid AirBeacon ID")
+		}
+		if j.CreateAirBeacon.Pos == nil || !j.CreateAirBeacon.Pos.IsValid() {
+			return errors.New("Invalid AirBeacon position")
+		}
 	}
-	if j.RemoveAirBeacon != nil && j.RemoveAirBeacon.ID == nil {
+	if j.RemoveAirBeacon != nil && (j.RemoveAirBeacon.ID == nil || *j.RemoveAirBeacon.ID == "") {
 		return errors.New("Invalid air beacon ID")
 	}
 	return nil

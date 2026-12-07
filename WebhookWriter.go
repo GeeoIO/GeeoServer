@@ -58,24 +58,31 @@ func (whw *WebhookWriter) Write(beacon *AirBeacon, message HookMessage) {
 }
 
 func (whw *WebhookWriter) send() {
+	whw.Lock()
 	if len(whw.messages) == 0 {
+		whw.Unlock()
 		return
 	}
 	log.Debug("Sending WHW messages")
-	whw.Lock()
-	defer whw.Unlock()
 
 	b, err := json.Marshal(whw.messages)
+	whw.messages = nil
+	whw.Unlock()
+
 	if err != nil {
 		log.Error(err)
+		return
 	}
-	whw.messages = nil
 
 	go func() {
 		tr := &http.Transport{DisableKeepAlives: true}
 		hc := http.Client{Transport: tr}
 
-		req, err := http.NewRequest("POST", whw.baseurl, bytes.NewReader([]byte(b)))
+		req, err := http.NewRequest("POST", whw.baseurl, bytes.NewReader(b))
+		if err != nil {
+			log.Warn("Webhook request build error: ", err)
+			return
+		}
 
 		req.Header.Add("Content-Type", "application/json")
 		req.Header.Add("Authorization", "Bearer "+whw.bearerToken)

@@ -78,6 +78,9 @@ func parseJWTToken(b64tok string) (*JWTToken, error) {
 		if claims.Capabilities.MaxView[0] == 0 {
 			claims.Capabilities.MaxView = [2]float64{1, 1} // default to [1,1]
 		}
+		if claims.Capabilities.MaxAirBeacon[0] == 0 {
+			claims.Capabilities.MaxAirBeacon = [2]float64{1, 1} // default to [1,1]
+		}
 		return claims, nil
 	}
 	return nil, ErrInvalidJWTToken

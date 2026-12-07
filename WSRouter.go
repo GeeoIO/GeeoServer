@@ -5,6 +5,7 @@ import (
 	"errors"
 	"expvar"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -16,7 +17,8 @@ var (
 	// ShowOwnAgent determines if messages for my view can include myself if I'm also an agent
 	ShowOwnAgent = true // TODO LATER handle false too...
 
-	activeConnections *expvar.Int
+	activeConnections     *expvar.Int
+	wsRouterExpvarsOnce   sync.Once
 )
 
 var (
@@ -37,7 +39,9 @@ type WSRouter struct {
 // NewWSRouter returns a new WSRouter
 func NewWSRouter(db *GeeoDB, whw *WebhookWriter) *WSRouter {
 	newwsh := WSRouter{db: db, whw: whw}
-	activeConnections = expvar.NewInt("active_connections")
+	wsRouterExpvarsOnce.Do(func() {
+		activeConnections = expvar.NewInt("active_connections")
+	})
 
 	return &newwsh
 }
@@ -106,14 +110,14 @@ func (wsh *WSRouter) handle(upgrader websocket.Upgrader) func(http.ResponseWrite
 				log.Error(err)
 			}
 			log.Debug("logout: ", identity)
-			if agent != nil {
-				wsh.db.removeAgent(*agent.ID)
-				wsh.handleAgentLeft(agent)
-			}
 			if view != nil {
 				wsh.db.removeView(token.ViewID)
 			}
 			wsConn.close()
+			if agent != nil {
+				wsh.db.removeAgent(*agent.ID)
+				wsh.handleAgentLeft(agent)
+			}
 			// TODO LATER defer deconnectionWebHook
 		}()
 
@@ -147,6 +151,7 @@ func (wsh *WSRouter) handle(upgrader websocket.Upgrader) func(http.ResponseWrite
 					Message string `json:"message"`
 				}{"Can't parse command (" + string(jsonString) + ")", err.Error()})
 				log.Warn(identity, ": invalid JSON command")
+				continue
 			}
 
 			if err := command.check(); err != nil {
@@ -155,6 +160,7 @@ func (wsh *WSRouter) handle(upgrader websocket.Upgrader) func(http.ResponseWrite
 					Message string `json:"message"`
 				}{"Invalid Command (" + string(jsonString) + ")", err.Error()})
 				log.Warn(identity, ": invalid command")
+				continue
 			}
 
 			log.Debug(identity, ": ", string(jsonString))

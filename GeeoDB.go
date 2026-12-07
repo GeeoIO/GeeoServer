@@ -24,6 +24,7 @@ var (
 	//ErrPoiExistsAlready = errors.New("POI already exists")
 
 	numPOIs, numABs, numViews, numAgents *expvar.Int
+	dbExpvarsOnce                        sync.Once
 )
 
 // Persister is the interface you should implement to provide persistence to GeeoDB
@@ -59,9 +60,6 @@ type GeeoDB struct {
 
 // NewGeeoDB creates a new GeeoDB
 func NewGeeoDB(pers Persister, depth int) *GeeoDB {
-
-	// set min depth for quad tree... that's a global actually
-	quad.MinDepth = depth
 	newdb := &GeeoDB{
 		agents: make(map[string]*Agent),
 		v:      make(map[string]*View),
@@ -69,16 +67,18 @@ func NewGeeoDB(pers Persister, depth int) *GeeoDB {
 		pois:   make(map[string]*POI),
 
 		persister: pers,
-		tree:      quad.NewQuad(),
+		tree:      quad.NewQuadWithDepth(depth),
 	}
 
 	newdb.persister.readPOIsInto(newdb)
 	newdb.persister.readAirBeaconsInto(newdb)
 
-	numPOIs = expvar.NewInt("num_poi")
-	numABs = expvar.NewInt("num_airbeacon")
-	numAgents = expvar.NewInt("num_agent")
-	numViews = expvar.NewInt("num_view")
+	dbExpvarsOnce.Do(func() {
+		numPOIs = expvar.NewInt("num_poi")
+		numABs = expvar.NewInt("num_airbeacon")
+		numAgents = expvar.NewInt("num_agent")
+		numViews = expvar.NewInt("num_view")
+	})
 
 	numPOIs.Set(int64(len(newdb.pois)))
 	numABs.Set(int64(len(newdb.ab)))
@@ -174,10 +174,9 @@ func (db *GeeoDB) removeView(id string) {
 	v, ok := db.v[id]
 
 	if ok {
-		if v.GetRect() == nil {
-			return
+		if v.GetRect() != nil {
+			db.tree.RemoveRect(v)
 		}
-		db.tree.RemoveRect(v)
 		delete(db.v, id)
 		numViews.Add(-1)
 	}
@@ -241,10 +240,25 @@ func (db *GeeoDB) removeAirBeacon(id string) {
 	ab, ok := db.ab[id]
 
 	if ok {
+		delete(db.ab, id)
 		db.tree.RemoveRect(ab)
 		db.persister.removeAirBeacon(ab)
 		numABs.Add(-1)
 	}
+}
+
+func (db *GeeoDB) getAirBeacon(id string) (*AirBeacon, bool) {
+	db.RLock()
+	defer db.RUnlock()
+	ab, ok := db.ab[id]
+	return ab, ok
+}
+
+func (db *GeeoDB) getPOI(id string) (*POI, bool) {
+	db.RLock()
+	defer db.RUnlock()
+	poi, ok := db.pois[id]
+	return poi, ok
 }
 
 func (db *GeeoDB) getRectLikeWithPoint(pos *quad.Point) set.Set {
@@ -291,7 +305,7 @@ func (db *GeeoDB) _loadPOI(id string, pos *quad.Point, publicData map[string]int
 }
 
 func (db *GeeoDB) addPOI(id string, pos *quad.Point, publicData map[string]interface{}, creator *string) *POI {
-	if _, exists := db.pois[id]; exists {
+	if _, exists := db.getPOI(id); exists {
 		log.Error("[BUG] should not attempt to add existing poi ", id)
 	}
 

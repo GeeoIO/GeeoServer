@@ -57,42 +57,48 @@ type Element struct {
 
 // Node is a Node in a quad-tree
 type Node struct {
-	rect   Rect
-	parent *Node // or nil
-	level  int   // from 0
-	rects  []RectLike
-	sub    [4]Quad // ul, ur, lr, ll
+	rect     Rect
+	parent   *Node // or nil
+	level    int   // from 0
+	minDepth int
+	rects    []RectLike
+	sub      [4]Quad // ul, ur, lr, ll
 }
 
 // NewQuad creates a new quad tree with minimum tree depth
 func NewQuad() Quad {
-	node := initNode(NewRect(-180, -90, 180, 90), 0, nil)
-	// TODO LATER respect minHeight and create a deep empty tree
-	// it will help with initial storage of POIs
+	return NewQuadWithDepth(MinDepth)
+}
+
+// NewQuadWithDepth creates a new quad tree with an explicit minimum tree depth
+func NewQuadWithDepth(minDepth int) Quad {
+	node := initNode(NewRect(-180, -90, 180, 90), 0, minDepth, nil)
 	return node
 }
 
-func initNode(rect Rect, level int, parent *Node) *Node {
+func initNode(rect Rect, level int, minDepth int, parent *Node) *Node {
 	node := &Node{
-		rect:   rect,
-		level:  level,
-		parent: parent,
+		rect:     rect,
+		level:    level,
+		minDepth: minDepth,
+		parent:   parent,
 	}
-	if level == MinDepth {
+	if level == minDepth {
 		node.sub = node.newLeafs()
 	} else {
 		rects := rect.split4()
 		for index, rect := range rects {
-			node.sub[index] = initNode(rect, level+1, node)
+			node.sub[index] = initNode(rect, level+1, minDepth, node)
 		}
 	}
 	return node
 }
-func newNode(rect Rect, level int, parent *Node) *Node {
+func newNode(rect Rect, level int, minDepth int, parent *Node) *Node {
 	node := &Node{
-		rect:   rect,
-		level:  level,
-		parent: parent,
+		rect:     rect,
+		level:    level,
+		minDepth: minDepth,
+		parent:   parent,
 	}
 	node.sub = node.newLeafs()
 	return node
@@ -273,6 +279,7 @@ func (q *Node) removeFromRects(r RectLike) {
 	}
 	if foundindex == -1 {
 		log.Print("shouldn't happen: removing inexistant rect")
+		return
 	}
 
 	newRects := q.rects[:foundindex]
@@ -283,7 +290,7 @@ func (q *Node) removeFromRects(r RectLike) {
 // see if we can purge the tree
 // recurvive up
 func (q *Node) purge() {
-	if q.level > MinDepth && len(q.rects) == 0 {
+	if q.level > q.minDepth && len(q.rects) == 0 {
 		if q.countRects() == 0 { // no rects below us, we should transform into a leaf
 			leaf := newQuadLeaf(q.parent, q.rect)
 			points := q.GetPointsIn(&q.rect) // all the points we contain
@@ -405,6 +412,7 @@ func (q *Leaf) RemovePoint(p PointLike) {
 	}
 	if foundindex == -1 {
 		log.Print("shouldn't happen: removing inexistant point")
+		return
 	}
 	newPoints := q.points[:foundindex]
 	newPoints = append(newPoints, q.points[foundindex+1:]...)
@@ -450,7 +458,11 @@ func (q *Leaf) GetPointsIn(r *Rect) []PointLike {
 	return res
 }
 func (q *Leaf) convertToNode() *Node {
-	node := newNode(q.rect, q.level, q.parent)
+	minDepth := 0
+	if q.parent != nil {
+		minDepth = q.parent.minDepth
+	}
+	node := newNode(q.rect, q.level, minDepth, q.parent)
 	for _, p := range q.points {
 		node.AddPoint(p)
 	}

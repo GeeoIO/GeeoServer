@@ -27,12 +27,12 @@ func newWSConn(conn *websocket.Conn) *wsConn {
 
 // writeJSON sends a new object in the array, to be sent later
 func (ws *wsConn) writeJSON(msg JSONChangeMessage) {
+	ws.Lock()
+	defer ws.Unlock()
+
 	if ws.closing {
 		return
 	}
-
-	ws.Lock()
-	defer ws.Unlock()
 
 	// if nothing was buffered yet, schedule a flush for later
 	if ws.buffer == nil {
@@ -47,13 +47,12 @@ func (ws *wsConn) writeJSON(msg JSONChangeMessage) {
 
 // writeImmediateJSON sends a new object immediately (no buffering)
 func (ws *wsConn) writeImmediateJSON(msg interface{}) {
-	// log.Debug("WS enter writeImmediateJSON")
-	// defer log.Debug("WS done writeImmediateJSON")
-	if ws.closing {
-		return
-	}
 	ws.Lock()
 	defer ws.Unlock()
+
+	if ws.closing || ws.conn == nil {
+		return
+	}
 
 	err := ws.conn.WriteJSON(msg)
 	if err != nil {
@@ -62,6 +61,9 @@ func (ws *wsConn) writeImmediateJSON(msg interface{}) {
 }
 
 func (ws *wsConn) close() {
+	ws.Lock()
+	defer ws.Unlock()
+
 	log.Debug("WS closing ", ws.Name)
 	ws.closing = true
 	ws.buffer = nil
@@ -69,13 +71,19 @@ func (ws *wsConn) close() {
 }
 
 func (ws *wsConn) Flush() {
-	log.Debug("WS flush ", ws.Name, ", len=", len(ws.buffer))
 	ws.Lock()
-	if ws.buffer != nil {
-		ws.Unlock()
-		ws.writeImmediateJSON(ws.buffer)
+	defer ws.Unlock()
+
+	if ws.closing || ws.conn == nil || len(ws.buffer) == 0 {
 		ws.buffer = nil
-	} else {
-		ws.Unlock()
+		return
+	}
+
+	log.Debug("WS flush ", ws.Name, ", len=", len(ws.buffer))
+	buf := ws.buffer
+	ws.buffer = nil
+
+	if err := ws.conn.WriteJSON(buf); err != nil {
+		log.Errorf("%s: error %s", ws.Name, err.Error())
 	}
 }
